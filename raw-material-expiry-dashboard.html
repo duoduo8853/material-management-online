@@ -379,6 +379,22 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
 
     /* ===== Tab 04 ===== */
     .tab04-panel { display: flex; flex-direction: column; gap: var(--gap); }
+    /* ===== 06 批次间隔 ===== */
+    .tab06-panel { display: flex; flex-direction: column; gap: var(--gap); }
+    .bgap-table tbody tr.bgap-group { cursor: pointer; }
+    .bgap-table tbody tr.bgap-group:hover td { background: rgba(61,120,147,0.09); }
+    .bgap-caret { display:inline-block; width:1.1em; color:#3d7893; font-weight:700; transition:transform .15s ease; }
+    tr.bgap-open .bgap-caret { transform: rotate(90deg); }
+    .bgap-gap-badge { display:inline-block; padding:2px 10px; border-radius:999px; font-weight:700; font-size:12px; background:#FBE0DD; color:#A52714; }
+    .bgap-gap-ok { background:#ECEFF1; color:#52636D; font-weight:600; }
+    .bgap-inner { width:100%; border-collapse:collapse; font-size:12px; margin:2px 0 6px; }
+    .bgap-inner th { background:#f4f8f7; color:#164f4a; font-weight:600; padding:6px 8px; text-align:left; border-bottom:1px solid rgba(22,79,74,0.16); white-space:nowrap; }
+    .bgap-inner td { padding:5px 8px; border-bottom:1px solid rgba(22,79,74,0.07); color:#37474f; }
+    .bgap-inner .num { text-align:right; font-variant-numeric:tabular-nums; }
+    .bgap-inner .center { text-align:center; }
+    .bgap-sub > td { background:#f9fcfb; padding:4px 14px 8px 30px; }
+    .bgap-gap-cell { color:#A52714; font-weight:700; }
+
     /* ===== 05 无耗用明细 ===== */
     .tab05-panel { display: flex; flex-direction: column; gap: var(--gap); }
     .nocon-hero {
@@ -658,6 +674,53 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
         </div>
       </section>
     </div><!-- /tab05-panel -->
+
+    <div id="tab06-panel" class="tab06-panel">
+      <section class="nocon-hero">
+        <div class="nocon-hero-copy">
+          <span class="nocon-hero-eyebrow">BATCH GAP · 批次间隔</span>
+          <h2>同一原料相邻批次的生产日期间隔超过半年</h2>
+          <p>判定逻辑：将同一<strong>料号</strong>在「批次」sheet 中的全部批次（同批次号跨仓库行先合并）按<strong>生产日期</strong>升序排列，任意<strong>相邻两批</strong>的日期间隔 &gt; 180 天（半年）即列入本页。间隔过大通常意味着<strong>新旧批次长期共存、陈货压库或补货断档</strong>，应结合库龄与耗用速度优先消化老批次。仅统计有生产日期且数量 &gt; 0 的批次；库存金额按批次数量 × 单价估算（单价缺失时按数量占比分摊物料期末金额）。</p>
+        </div>
+        <div class="nocon-hero-meta">
+          <div><span>间隔超标料号</span><strong id="bgap-stat-mats">—</strong></div>
+          <div><span>涉及批次</span><strong id="bgap-stat-batches">—</strong></div>
+          <div><span>最大相邻间隔</span><strong id="bgap-stat-maxgap">—</strong></div>
+        </div>
+      </section>
+
+      <section class="kpi-row kpi-row-nocon" id="bgap-kpi"></section>
+
+      <div class="nocon-controls">
+        <button class="btn btn-export" onclick="exportBatchGapDetails()">导出明细</button>
+        <span class="nocon-note" id="bgap-note"></span>
+      </div>
+
+      <section class="card rules-row">
+        <div class="card-title">批次间隔明细 <span class="card-sub">按最大相邻间隔降序 · 点击原料行展开该原料的批次明细 · 继承顶部品类/供应商/物料筛选</span>
+          <button class="btn btn-export" onclick="exportBatchGapDetails()">导出明细</button>
+        </div>
+        <div class="nocon-scroll">
+          <table class="data-table nocon-table bgap-table">
+            <thead>
+              <tr>
+                <th class="col-sku">物料</th>
+                <th class="col-cat">品类</th>
+                <th class="col-wh">供应商</th>
+                <th class="center col-rem">批次数</th>
+                <th class="col-date">最早批次</th>
+                <th class="col-date">最新批次</th>
+                <th class="center col-rem">最大相邻间隔</th>
+                <th class="center col-rem">超标间隔</th>
+                <th class="num col-num">库存数量</th>
+                <th class="num col-num">库存金额</th>
+              </tr>
+            </thead>
+            <tbody id="bgap-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div><!-- /tab06-panel -->
   </div>
 
   <script>
@@ -1482,6 +1545,8 @@ const EMBEDDED = {"today":"2026-07-22","__sample":true,"records":[{"wh":"0001","
       renderSupplierChart(computeSupplier(view));
       renderDetail(view);
       renderNoConsume();
+      bindBatchGapEvents();
+      renderBatchGap();
       const noShelf = RAW.filter(r => !r.expDate).length;
       document.getElementById('footer-note').textContent =
         `数据来源：《模版-原物料v3.xlsx》｜主表：金额-数量-单价（物料级，每行一个物料，仅显示期末数量>0；批次号取最近到期批次）｜计算日期 ${filters.date}｜物料总数 ${RAW.length}（其中 ${noShelf} 个无保质期记录，不参与风险统计）｜当前筛选命中 ${view.length} 条。\n05 无耗用明细（批次表有料号、耗用量表无该料号）：${(NO_CONSUME.items || []).length} 个料号 / ${(NO_CONSUME.items || []).reduce((s,i)=>s+(i.batchCount||0),0)} 条批次。`;
@@ -2013,6 +2078,278 @@ const EMBEDDED = {"today":"2026-07-22","__sample":true,"records":[{"wh":"0001","
       const supEl = document.getElementById('filter-sup');
       if(skuEl.value !== filters.sku) filters.sku = skuEl.value;
       if(supEl.value !== filters.sup) filters.sup = supEl.value;
+    }
+
+
+    // ===== 06 批次间隔：同一料号相邻批次生产日期间隔 > 180 天 =====
+    const BATCH_GAP_THRESHOLD = 180;   // 半年
+    const bgapExpanded = new Set();    // 已展开的料号（重渲染后保持）
+
+    function bgapDateDiff(a, b){
+      const da = parseDate(a), db = parseDate(b);
+      if(!da || !db) return null;
+      return Math.round((db - da) / 86400000);
+    }
+
+    function bgapFilteredRows(){
+      // 继承顶部筛选（品类/供应商/物料关键词），按料号收敛并合并 batchItems（与 getView 同源逻辑）
+      const groups = new Map();
+      RAW.forEach(r => {
+        if(filters.cat !== '全部' && r.category !== filters.cat) return false;
+        if(filters.sup !== '全部' && r.supplier !== filters.sup) return false;
+        if(filters.sku !== '全部' && !(r.sku === filters.sku || String(r.sku).indexOf(filters.sku) >= 0)) return false;
+        const key = normMat(String(r.mat || r.sku || ''));
+        const cur = groups.get(key);
+        if(!cur){ groups.set(key, r); return; }
+        const gAmt = v => Number(v && v.endAmt) || 0;
+        let pick = gAmt(r) > gAmt(cur) ? r : cur;
+        const other = pick === r ? cur : r;
+        if((pick.batchItems == null) && other.batchItems != null){
+          pick = Object.assign({}, pick, { batchItems: other.batchItems });
+        }
+        if((pick.batchQty == null) && other.batchQty != null){
+          pick = Object.assign({}, pick, { batchQty: other.batchQty });
+        }
+        groups.set(key, pick);
+      });
+      return Array.from(groups.values());
+    }
+
+    function computeBatchGapRows(){
+      const out = [];
+      bgapFilteredRows().forEach(r => {
+        // 同批次号 + 同生产日期（跨仓库多行）合并数量
+        const map = new Map();
+        const items = Array.isArray(r.batchItems) ? r.batchItems : [];
+        items.forEach(it => {
+          if(!it || !(Number(it.qty) > 0) || !it.prodDate) return;
+          const k = (it.batch || '—') + '|' + it.prodDate;
+          const cur = map.get(k);
+          if(cur){ cur.qty += Number(it.qty) || 0; if(!cur.wh && it.wh) cur.wh = it.wh; }
+          else map.set(k, { batch: it.batch || '—', wh: it.wh || '', qty: Number(it.qty) || 0, prodDate: it.prodDate, expDate: it.expDate || null });
+        });
+        const list = Array.from(map.values()).sort((a, b) => a.prodDate.localeCompare(b.prodDate));
+        if(list.length < 2) return;
+        let maxGap = 0, hitPairs = 0;
+        list.forEach((it, i) => {
+          it.gapFromPrev = i === 0 ? null : bgapDateDiff(list[i - 1].prodDate, it.prodDate);
+          if(i > 0){
+            const g = it.gapFromPrev || 0;
+            if(g > BATCH_GAP_THRESHOLD) hitPairs++;
+            if(g > maxGap) maxGap = g;
+          }
+          const rem = it.expDate ? remDaysOf(Object.assign({}, r, { expDate: it.expDate }), filters.date) : null;
+          it.remDays = rem;
+          const lv = levelOf(rem);
+          it.level = lv.level; it.action = lv.action;
+        });
+        if(!hitPairs) return;
+        // 批次金额：单价可用则 数量×单价，否则按数量占比分摊物料期末金额
+        const price = Number(r.price) || 0;
+        const totalQty = list.reduce((s, it) => s + it.qty, 0);
+        list.forEach(it => {
+          it.amt = price > 0 ? it.qty * price : (totalQty > 0 ? (Number(r.endAmt) || 0) * it.qty / totalQty : 0);
+          it.amt = Math.round(it.amt * 100) / 100;
+          it.qty = Math.round(it.qty * 1000) / 1000;
+        });
+        out.push({
+          key: String(r.mat || r.sku || ''), mat: r.mat || '', sku: r.sku || '',
+          category: r.category || '未分类', supplier: r.supplier || '未标注供应商',
+          batches: list, hitPairs: hitPairs, maxGap: maxGap,
+          first: list[0].prodDate, last: list[list.length - 1].prodDate,
+          batchCount: list.length,
+          qty: Math.round(list.reduce((s, it) => s + it.qty, 0) * 1000) / 1000,
+          amt: Math.round(list.reduce((s, it) => s + it.amt, 0) * 100) / 100
+        });
+      });
+      out.sort((a, b) => (b.maxGap - a.maxGap) || (b.amt - a.amt));
+      return out;
+    }
+
+    const BGAP_LEVEL_LABEL = { expired:'已过期', high:'高风险', mid:'关注', low:'健康', none:'—' };
+
+    function renderBatchGapKpi(stats){
+      const el = document.getElementById('bgap-kpi');
+      if(!el) return;
+      const cards = [
+        { label:'间隔超标料号', value:stats.mats, unit:'种', icon:'📆', color:'blue', int:true },
+        { label:'涉及批次', value:stats.batchCount, unit:'条', icon:'🧱', color:'aqua', int:true },
+        { label:'超标间隔对', value:stats.pairs, unit:'对', icon:'⛓️', color:'critical', int:true },
+        { label:'涉及库存数量', value:stats.qty, unit:'', icon:'⚖️', color:'orange', int:true },
+        { label:'涉及库存金额', value:(stats.amt / 10000), unit:'万元', icon:'💰', color:'amber', money:true },
+        { label:'最大相邻间隔', value:stats.maxGap, unit:'天', icon:'⏳', color:'critical', int:true }
+      ];
+      el.innerHTML = cards.map(k => {
+        const riskCls = (k.color === 'critical' || k.color === 'amber') ? (' kpi-' + k.color) : '';
+        const val = k.int ? fmtInt(k.value) : fmtMoney(k.value);
+        return '<div class="kpi-card' + riskCls + '">'
+          + '<div class="kpi-header"><span class="kpi-icon" style="background:' + kpiIconBg[k.color] + ';color:' + kpiIconColor[k.color] + '">' + k.icon + '</span>' + k.label + '</div>'
+          + '<div class="kpi-value">' + val + '<span class="kpi-unit">' + k.unit + '</span></div>'
+          + '</div>';
+      }).join('');
+    }
+
+    function bgapBatchRowsHtml(g){
+      return g.batches.map(it => {
+        const gap = it.gapFromPrev;
+        const gapCell = gap === null
+          ? '<span class="bgap-gap-ok">首批</span>'
+          : (gap > BATCH_GAP_THRESHOLD
+              ? '<span class="bgap-gap-badge">+' + gap + ' 天</span>'
+              : '<span class="bgap-gap-ok">' + gap + ' 天</span>');
+        return '<tr>'
+          + '<td><strong>' + escapeHtml(it.batch) + '</strong></td>'
+          + '<td>' + escapeHtml(it.wh || '—') + '</td>'
+          + '<td>' + it.prodDate + '</td>'
+          + '<td>' + (it.expDate || '<span style="color:var(--text-muted)">未标注</span>') + '</td>'
+          + '<td class="center">' + (it.remDays === null ? '—' : it.remDays + ' 天') + '</td>'
+          + '<td class="center">' + gapCell + '</td>'
+          + '<td class="num">' + fmtNum(it.qty) + '</td>'
+          + '<td class="num">' + fmtMoney(it.amt) + '</td>'
+          + '<td class="center">' + (BGAP_LEVEL_LABEL[it.level] || '—') + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    function renderBatchGapTable(rows){
+      const body = document.getElementById('bgap-body');
+      if(!body) return;
+      if(!rows.length){
+        body.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:28px 0">当前筛选条件下没有「相邻批次生产日期间隔超过 180 天」的原料</td></tr>';
+        return;
+      }
+      const parts = [];
+      rows.forEach(g => {
+        const open = bgapExpanded.has(g.key);
+        parts.push(
+          '<tr class="bgap-group' + (open ? ' bgap-open' : '') + '" data-bgap-key="' + escapeHtml(g.key) + '">'
+          + '<td class="mat-cell"><span class="bgap-caret">▶</span><strong>' + escapeHtml(g.sku) + '</strong><span>' + escapeHtml(g.mat) + '</span></td>'
+          + '<td>' + escapeHtml(g.category) + '</td>'
+          + '<td>' + escapeHtml(g.supplier) + '</td>'
+          + '<td class="center">' + g.batchCount + '</td>'
+          + '<td>' + g.first + '</td>'
+          + '<td>' + g.last + '</td>'
+          + '<td class="center"><span class="bgap-gap-badge">' + g.maxGap + ' 天</span></td>'
+          + '<td class="center">' + g.hitPairs + ' 对</td>'
+          + '<td class="num">' + fmtNum(g.qty) + '</td>'
+          + '<td class="num">' + fmtMoney(g.amt) + '</td>'
+          + '</tr>'
+        );
+        if(open){
+          parts.push('<tr class="bgap-sub"><td colspan="10"><table class="bgap-inner">'
+            + '<thead><tr><th>批次</th><th>库存地点</th><th>生产日期</th><th>到期日期</th><th class="center">剩余天数</th><th class="center">与上一批间隔</th><th class="num">批次数量</th><th class="num">批次金额</th><th class="center">效期状态</th></tr></thead>'
+            + '<tbody>' + bgapBatchRowsHtml(g) + '</tbody>'
+            + '</table></td></tr>');
+        }
+      });
+      body.innerHTML = parts.join('');
+    }
+
+    function renderBatchGap(){
+      const rows = computeBatchGapRows();
+      const stats = {
+        mats: rows.length,
+        batchCount: rows.reduce((s, g) => s + g.batchCount, 0),
+        pairs: rows.reduce((s, g) => s + g.hitPairs, 0),
+        qty: rows.reduce((s, g) => s + g.qty, 0),
+        amt: rows.reduce((s, g) => s + g.amt, 0),
+        maxGap: rows.reduce((m, g) => Math.max(m, g.maxGap), 0)
+      };
+      renderBatchGapKpi(stats);
+      renderBatchGapTable(rows);
+      const setTxt = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
+      setTxt('bgap-stat-mats', fmtInt(stats.mats) + ' 个');
+      setTxt('bgap-stat-batches', fmtInt(stats.batchCount) + ' 条');
+      setTxt('bgap-stat-maxgap', stats.mats ? (fmtInt(stats.maxGap) + ' 天') : '—');
+      const note = document.getElementById('bgap-note');
+      if(note){
+        note.textContent = stats.mats
+          ? '命中 ' + fmtInt(stats.mats) + ' 个料号 / ' + fmtInt(stats.batchCount) + ' 条批次 · 相邻间隔超标 ' + fmtInt(stats.pairs) + ' 对 · 库存金额 ' + fmtMoney(stats.amt / 10000) + ' 万元'
+          : '当前条件下无相邻批次间隔超过 ' + BATCH_GAP_THRESHOLD + ' 天的原料';
+      }
+    }
+
+    function bindBatchGapEvents(){
+      const body = document.getElementById('bgap-body');
+      if(!body || body.dataset.bgapBound) return;
+      body.dataset.bgapBound = '1';
+      body.addEventListener('click', ev => {
+        const tr = ev.target.closest('tr.bgap-group');
+        if(!tr) return;
+        const key = tr.dataset.bgapKey;
+        if(bgapExpanded.has(key)) bgapExpanded.delete(key); else bgapExpanded.add(key);
+        renderBatchGap();
+      });
+    }
+
+    function exportBatchGapDetails(){
+      if(typeof XLSX === 'undefined'){ alert('Excel 导出组件尚未加载，请刷新页面后重试。'); return; }
+      const rows = computeBatchGapRows();
+      if(!rows.length){ alert('当前条件下没有可导出的明细。'); return; }
+      // Sheet1 原料汇总
+      const headers1 = ['物料编码','物料描述','品类','供应商','批次数','最早批次','最新批次','最大相邻间隔(天)','超标间隔(对)','库存数量','库存金额'];
+      const data1 = rows.map(g => ({
+        '物料编码': g.mat, '物料描述': g.sku, '品类': g.category, '供应商': g.supplier,
+        '批次数': g.batchCount, '最早批次': g.first, '最新批次': g.last,
+        '最大相邻间隔(天)': g.maxGap, '超标间隔(对)': g.hitPairs,
+        '库存数量': g.qty, '库存金额': g.amt
+      }));
+      const ws1 = XLSX.utils.json_to_sheet(data1, { header: headers1 });
+      const rng1 = XLSX.utils.decode_range(ws1['!ref']);
+      for(let R = rng1.s.r + 1; R <= rng1.e.r; ++R){
+        ['A'].forEach(col => {
+          const cell = ws1[col + R];
+          if(cell && cell.v !== '' && cell.v !== undefined){ cell.t = 's'; cell.v = String(cell.v); cell.w = String(cell.v); }
+        });
+      }
+      ws1['!cols'] = [{wch:20},{wch:34},{wch:12},{wch:22},{wch:8},{wch:12},{wch:12},{wch:16},{wch:12},{wch:13},{wch:13}];
+      xlsSkin(ws1, headers1, { center:['批次数','最早批次','最新批次','最大相邻间隔(天)','超标间隔(对)'], integer:['批次数','最大相邻间隔(天)','超标间隔(对)','库存数量'], money:['库存金额'], zebra:true });
+      // Sheet2 批次明细
+      const headers2 = ['物料编码','物料描述','品类','供应商','批次','库存地点','生产日期','到期日期','剩余天数','与上一批间隔(天)','间隔是否超标','批次数量','批次金额'];
+      const data2 = [];
+      rows.forEach(g => {
+        g.batches.forEach(it => {
+          data2.push({
+            '物料编码': g.mat, '物料描述': g.sku, '品类': g.category, '供应商': g.supplier,
+            '批次': it.batch, '库存地点': it.wh || '', '生产日期': it.prodDate, '到期日期': it.expDate || '',
+            '剩余天数': it.remDays === null ? '' : it.remDays,
+            '与上一批间隔(天)': it.gapFromPrev === null ? '首批' : it.gapFromPrev,
+            '间隔是否超标': (it.gapFromPrev !== null && it.gapFromPrev > BATCH_GAP_THRESHOLD) ? '超标' : '正常',
+            '批次数量': it.qty, '批次金额': it.amt
+          });
+        });
+      });
+      const ws2 = XLSX.utils.json_to_sheet(data2, { header: headers2 });
+      const rng2 = XLSX.utils.decode_range(ws2['!ref']);
+      for(let R = rng2.s.r + 1; R <= rng2.e.r; ++R){
+        ['A','E'].forEach(col => {
+          const cell = ws2[col + R];
+          if(cell && cell.v !== '' && cell.v !== undefined){ cell.t = 's'; cell.v = String(cell.v); cell.w = String(cell.v); }
+        });
+      }
+      ws2['!cols'] = [{wch:20},{wch:32},{wch:12},{wch:22},{wch:14},{wch:10},{wch:12},{wch:12},{wch:10},{wch:17},{wch:11},{wch:12},{wch:12}];
+      xlsSkin(ws2, headers2, { center:['批次','库存地点','生产日期','到期日期','剩余天数','与上一批间隔(天)','间隔是否超标'], integer:['剩余天数','与上一批间隔(天)','批次数量'], money:['批次金额'], zebra:true });
+      // 超标行手工着色（maps 按值匹配不适合连续数值）：与上一批间隔 > 180 → 红底白字
+      const gapCol = headers2.indexOf('与上一批间隔(天)');
+      const flagCol = headers2.indexOf('间隔是否超标');
+      for(let R = 1; R <= rng2.e.r; ++R){
+        const v = ws2[XLSX.utils.encode_cell({ r: R, c: gapCol })];
+        if(v && typeof v.v === 'number' && v.v > BATCH_GAP_THRESHOLD){
+          [gapCol, flagCol].forEach(c => {
+            const cell = ws2[XLSX.utils.encode_cell({ r: R, c: c })];
+            if(!cell) return;
+            cell.s = Object.assign({}, cell.s, {
+              font: { name: XLS_FONT, sz: 11, bold: true, color: { rgb: 'A52714' } },
+              fill: { patternType: 'solid', fgColor: { rgb: 'FBE0DD' } },
+              alignment: { horizontal: 'center', vertical: 'center' }
+            });
+          });
+        }
+      }
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws1, '间隔超标原料');
+      XLSX.utils.book_append_sheet(wb, ws2, '批次明细');
+      XLSX.writeFile(wb, `批次间隔明细_${String(filters.date || BASE_DATE).replace(/-/g,'')}.xlsx`);
     }
 
     window.addEventListener('resize', () => {
@@ -3343,6 +3680,8 @@ const EMBEDDED = {"today":"2026-07-22","__sample":true,"records":[{"wh":"0001","
     window.getRecordFlavor = getRecordFlavor;
     window.getView = getView;
     window.renderNoConsume = renderNoConsume;
+    window.renderBatchGap = renderBatchGap;
+    window.exportBatchGapDetails = exportBatchGapDetails;
     window.switchNoConsumeMetric = switchNoConsumeMetric;
     window.exportNoConsumeDetails = exportNoConsumeDetails;
 
