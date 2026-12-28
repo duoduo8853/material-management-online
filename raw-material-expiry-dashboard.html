@@ -745,12 +745,19 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
       } catch(e) { console.warn('从localStorage加载库存数据失败', e); }
       return (EMBEDDED.records || []).slice();
     })();
+    // 品类按物料描述关键词识别：含「香精」→ 香精，含「浓缩液」→ 浓缩液（其余保留原品类）
+    function resolveCategoryByDesc(sku, category){
+      const d = String(sku == null ? '' : sku);
+      if(d.includes('香精')) return '香精';
+      if(d.includes('浓缩液')) return '浓缩液';
+      return category;
+    }
     // URL参数物料类型筛选
     const RAW_CATS = new Set(['白糖','百事浓缩液','茶粉','茶叶','果糖','奶粉','加糖炼乳','农产品','浓缩液','香精','添加剂','星巴克原料','二氧化碳','氮气','粒子']);
     const PACK_KW = ['瓶标','瓶盖','瓶胚','纸箱','罐','罐盖','提把','托盘','垫板','打包带','热缩膜','拉伸膜','珍珠棉','泡沫箱','纸盒','纸筒','胶带','包装袋','包装膜','彩盒','彩箱','瓦楞纸','不干胶','贴纸','标签纸','铝盖','铁盖','易拉盖'];
     function classifyMatType(cat, sku){
       if(sku && PACK_KW.some(kw => String(sku).includes(kw))) return 'material';
-      const t = String(cat||'').trim();
+      const t = String(resolveCategoryByDesc(sku, cat)||'').trim();
       if(!t) return 'material';
       return RAW_CATS.has(t) ? 'raw' : 'material';
     }
@@ -831,6 +838,7 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
       return inferSupplierFromDesc(sku) || (s === '未标注供应商' ? '未标注供应商' : '未知');
     }
     RAW.forEach(r => {
+      r.category = resolveCategoryByDesc(r.sku, r.category);
       r.supplier = resolveUnknownSupplier(r.sku, r.supplier);
       if (r.supplier === '未知' && r.sku && String(r.sku).includes('瓶胚')) {
         r.supplier = '自制';
@@ -1934,7 +1942,7 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
         const sRows = findAll(shelf, matRaw);
         const shelfLife = sRows.length ? num(pickField(sRows[0], SHELF_COLS)) : 0;
         const cRows = findAll(cat, matRaw);
-        const category = cRows.length ? String(pickField(cRows[0], CAT_COLS)||'').trim() : '未知';
+        const category = resolveCategoryByDesc(sku, cRows.length ? String(pickField(cRows[0], CAT_COLS)||'').trim() : '未知');
         const spRows = findAll(sup, matRaw);
         const supplier = (() => {
       let s = spRows.length ? String(pickField(spRows[0], SUP_COLS)||'').trim() : '';
@@ -3258,7 +3266,7 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
           rows.push({
             mat: String(it.mat == null ? '' : it.mat),
             sku: it.sku || '未标注物料',
-            category: it.category || '未分类',
+            category: resolveCategoryByDesc(it.sku, it.category || '未分类'),
             supplier: resolveUnknownSupplier(it.sku, it.supplier),
             unit: it.unit || '',
             batch: b.batch || '—',
@@ -3705,7 +3713,7 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
         blist.sort((x,y)=> (x.expDate ? 0 : 1) - (y.expDate ? 0 : 1) || String(x.expDate || '').localeCompare(String(y.expDate || '')));
         items.push({
           mat: g.mat, sku: g.sku || '未标注物料',
-          category: catByMat.get(code) || '未分类',
+          category: resolveCategoryByDesc(g.sku, catByMat.get(code) || '未分类'),
           supplier: supByMat.get(code) || '未标注供应商',
           unit: g.unit, shelfLife: sl,
           batchQty: Math.round(tot * 1000) / 1000, batchCount: blist.length,
