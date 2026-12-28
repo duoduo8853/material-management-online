@@ -796,8 +796,42 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
       return new Map(EMBEDDED_BOM_FLAVOR.map(([k,v]) => [normMat(k), v]));
     })();
 
-    // 供应商规则：未知供应商 + 物料含"瓶胚" → 自制
+    // 供应商规则：供应商未知时，按物料描述中的供应商简称反查全称（如「红茶浓缩液BTC2537（浙大百川）」→ 杭州浙大百川生物食品技术有限公司）
+    // 关键词由已知供应商全称剥离地名/行业词/公司后缀得到，与 buildRecordsFromWorkbook 上传解析同源
+    function buildSupplierKeywordMap(names){
+      const map = new Map();
+      (names || []).forEach(sn0 => {
+        const sn = String(sn0 || '').trim();
+        if(!sn || sn === '未知' || sn === '自制' || sn === '未标注供应商') return;
+        let kw = sn;
+        kw = kw.replace(/[（(][^)）]*[)）]/g, '');
+        kw = kw.replace(/(股份有限公司|有限责任公司|有限公司|股份公司|集团)$/g, '');
+        kw = kw.replace(/(食用香精香料|香精香料|食用香料|食用香精|食品饮品配料|食品调料|食品配料|食品添加剂|食品科技|食品系统|调味品|生物科技|生物化学|生物工程|化学工程|化工科技|着色剂|农副产品|塑料制品|塑料着色剂|包装材料|包装制品|印刷包材|国际贸易|茶业|糖业|盐业|气体|机械|商贸|食品|生物|化工|贸易|科技|技术|投资|包装|印刷|塑料|配料|香精|香料)/g, '');
+        kw = kw.replace(/(上海|广东|浙江|江苏|天津|北京|安徽|福建|海南|黑龙江|河南|山东|河北|四川|湖南|湖北|广西|云南|贵州|新疆|甘肃|陕西|辽宁|吉林|内蒙古|青海|宁夏|西藏|香港|澳门|苏州|昆山|杭州|南京|青岛|日照|廊坊|菏泽|潮州|新昌|诸城|中山|平湖|泾县|海口|开封|南通|厦门|漳州)/g, '');
+        kw = kw.trim();
+        if(kw.length >= 2 && !map.has(kw)) map.set(kw, sn);
+      });
+      return map;
+    }
+    const KNOWN_SUP_NAMES = [...new Set([
+      ...RAW.map(r => r.supplier),
+      ...((typeof EMBEDDED !== 'undefined' && EMBEDDED && EMBEDDED.noConsume && Array.isArray(EMBEDDED.noConsume.items))
+          ? EMBEDDED.noConsume.items.map(it => it.supplier) : [])
+    ])];
+    let SUPPLIER_KW_MAP = buildSupplierKeywordMap(KNOWN_SUP_NAMES);
+    function inferSupplierFromDesc(desc){
+      if(!desc) return null;
+      const d = String(desc);
+      for(const [kw, sn] of SUPPLIER_KW_MAP){ if(d.includes(kw)) return sn; }
+      return null;
+    }
+    function resolveUnknownSupplier(sku, supplier){
+      const s = String(supplier == null ? '' : supplier).trim();
+      if(s && s !== '未知' && s !== '未标注供应商') return supplier;
+      return inferSupplierFromDesc(sku) || (s === '未标注供应商' ? '未标注供应商' : '未知');
+    }
     RAW.forEach(r => {
+      r.supplier = resolveUnknownSupplier(r.sku, r.supplier);
       if (r.supplier === '未知' && r.sku && String(r.sku).includes('瓶胚')) {
         r.supplier = '自制';
       }
@@ -1792,23 +1826,13 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
       const shelf = buildList(get('保质期'), MAT_COLS);
       const cat = buildList(get('品类'), MAT_COLS);
       const sup = buildList(get('供应商'), MAT_COLS);
-      // 构建供应商关键词映射，用于推断未匹配的供应商
-      const supplierKeywordMap = new Map();
+      // 构建供应商关键词映射，用于推断未匹配的供应商（与全局 buildSupplierKeywordMap 同源）
       const allSupplierNames = [];
-      const seenSup = new Set();
       sup.forEach(o => {
         const sn = String(pickField(o.row, SUP_COLS)||'').trim();
-        if(!sn || sn === '未知' || seenSup.has(sn)) return;
-        seenSup.add(sn);
-        allSupplierNames.push(sn);
-        let kw = sn;
-        kw = kw.replace(/[（(][^)）]*[)）]/g, '');
-        kw = kw.replace(/(股份有限公司|有限责任公司|有限公司|股份公司|集团)$/g, '');
-        kw = kw.replace(/(食用香精香料|香精香料|食用香料|食用香精|食品饮品配料|食品调料|食品配料|食品添加剂|食品科技|食品系统|调味品|生物科技|生物化学|生物工程|化学工程|化工科技|着色剂|农副产品|塑料制品|塑料着色剂|包装材料|包装制品|印刷包材|国际贸易|茶业|糖业|盐业|气体|机械|商贸|食品|生物|化工|贸易|科技|投资|包装|印刷|塑料|配料|香精|香料)/g, '');
-        kw = kw.replace(/(上海|广东|浙江|江苏|天津|北京|安徽|福建|海南|黑龙江|河南|山东|河北|四川|湖南|湖北|广西|云南|贵州|新疆|甘肃|陕西|辽宁|吉林|内蒙古|青海|宁夏|西藏|香港|澳门|苏州|昆山|杭州|南京|青岛|日照|廊坊|菏泽|潮州|新昌|诸城|中山|平湖|泾县|海口|开封|南通|厦门|漳州)/g, '');
-        kw = kw.trim();
-        if(kw.length >= 2 && !supplierKeywordMap.has(kw)) supplierKeywordMap.set(kw, sn);
+        if(sn && sn !== '未知' && !allSupplierNames.includes(sn)) allSupplierNames.push(sn);
       });
+      const supplierKeywordMap = buildSupplierKeywordMap(allSupplierNames);
       function inferSupplier(desc){
         if(!desc) return null;
         const d = String(desc);
@@ -3235,7 +3259,7 @@ const EMBEDDED = {"today":"2026-12-28","__sample":false,"records":[{"wh":"0011",
             mat: String(it.mat == null ? '' : it.mat),
             sku: it.sku || '未标注物料',
             category: it.category || '未分类',
-            supplier: it.supplier || '未知',
+            supplier: resolveUnknownSupplier(it.sku, it.supplier),
             unit: it.unit || '',
             batch: b.batch || '—',
             wh: b.wh || '未知',
